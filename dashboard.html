@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cowrie Honeypot — Threat Dashboard</title>
+    <meta name="description" content="Offline threat analysis dashboard for Cowrie SSH/Telnet honeypot data. Visualizes attack IPs, credentials, and commands from CSV exports.">
+
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+    <style>
+        /* ═══════════════════════════════════════════════════════════════
+           DESIGN SYSTEM — Tokens
+           ═══════════════════════════════════════════════════════════════ */
+        :root {
+            /* Palette — deep navy / electric accents */
+            --bg-primary: #0a0e1a;
+            --bg-secondary: #111827;
+            --bg-card: rgba(17, 24, 39, 0.7);
+            --bg-card-hover: rgba(30, 41, 59, 0.8);
+            --border-subtle: rgba(99, 102, 241, 0.15);
+            --border-glow: rgba(99, 102, 241, 0.4);
+
+            --text-primary: #f1f5f9;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+
+            --accent-indigo: #818cf8;
+            --accent-purple: #a78bfa;
+            --accent-cyan: #22d3ee;
+            --accent-emerald: #34d399;
+            --accent-amber: #fbbf24;
+            --accent-rose: #fb7185;
+            --accent-red: #ef4444;
+
+            /* Gradients */
+            --gradient-hero: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            --gradient-card: linear-gradient(145deg, rgba(99,102,241,0.08), rgba(139,92,246,0.04));
+            --gradient-danger: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+
+            /* Glass */
+            --glass-bg: rgba(15, 23, 42, 0.6);
+            --glass-blur: 20px;
+            --glass-border: 1px solid rgba(99, 102, 241, 0.12);
+
+            /* Spacing */
+            --space-xs: 0.25rem;
+            --space-sm: 0.5rem;
+            --space-md: 1rem;
+            --space-lg: 1.5rem;
+            --space-xl: 2rem;
+            --space-2xl: 3rem;
+
+            /* Radii */
+            --radius-sm: 8px;
+            --radius-md: 12px;
+            --radius-lg: 16px;
+            --radius-xl: 20px;
+
+            /* Shadows */
+            --shadow-card: 0 4px 24px rgba(0,0,0,0.3), 0 0 0 1px rgba(99,102,241,0.06);
+            --shadow-glow: 0 0 30px rgba(99,102,241,0.15);
+
+            /* Typography */
+            --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+
+            /* Transitions */
+            --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+            --transition-normal: 250ms cubic-bezier(0.4, 0, 0.2, 1);
+            --transition-slow: 400ms cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* ═══════════════════════════════════════════════════════════════
+           RESET & BASE
+           ═══════════════════════════════════════════════════════════════ */
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        html {
+            font-size: 16px;
+            scroll-behavior: smooth;
+        }
+
+        body {
+            font-family: var(--font-sans);
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            line-height: 1.6;
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* Animated background mesh */
+        body::before {
+            content: '';
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background:
+                radial-gradient(ellipse 80% 50% at 20% 40%, rgba(99,102,241,0.06), transparent),
+                radial-gradient(ellipse 60% 40% at 80% 20%, rgba(139,92,246,0.05), transparent),
+                radial-gradient(ellipse 50% 60% at 50% 80%, rgba(34,211,238,0.03), transparent);
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        /* ═══════════════════════════════════════════════════════════════
+           LAYOUT
+           ═══════════════════════════════════════════════════════════════ */
+        .dashboard {
+            position: relative;
+            z-index: 1;
+            max-width: 1440px;
+            margin: 0 auto;
+            padding: var(--space-xl) var(--space-lg);
+        }
+
+        /* ── Header ─────────────────────────────────────────────────── */
+        .header {
+            text-align: center;
+            margin-bottom: var(--space-2xl);
+            padding: var(--space-2xl) var(--space-lg);
+            background: var(--gradient-card);
+            border: var(--glass-border);
+            border-radius: var(--radius-xl);
+            backdrop-filter: blur(var(--glass-blur));
+            position: relative;
+            overflow: hidden;
+        }
+
+        .header::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 2px;
+            background: var(--gradient-hero);
+        }
+
+        .header-icon {
+            font-size: 3rem;
+            margin-bottom: var(--space-sm);
+            filter: drop-shadow(0 0 20px rgba(99,102,241,0.4));
+        }
+
+        .header h1 {
+            font-size: 2rem;
+            font-weight: 800;
+            background: var(--gradient-hero);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            letter-spacing: -0.02em;
+        }
+
+        .header p {
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+            margin-top: var(--space-xs);
+        }
+
+        /* ── File upload zone ──────────────────────────────────────── */
+        .upload-zone {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: var(--space-md);
+            margin-bottom: var(--space-2xl);
+        }
+
+        .upload-card {
+            background: var(--bg-card);
+            border: 2px dashed var(--border-subtle);
+            border-radius: var(--radius-lg);
+            padding: var(--space-lg);
+            text-align: center;
+            cursor: pointer;
+            transition: all var(--transition-normal);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .upload-card:hover {
+            border-color: var(--border-glow);
+            background: var(--bg-card-hover);
+            box-shadow: var(--shadow-glow);
+            transform: translateY(-2px);
+        }
+
+        .upload-card.loaded {
+            border-color: var(--accent-emerald);
+            border-style: solid;
+        }
+
+        .upload-card.loaded::after {
+            content: '✓';
+            position: absolute;
+            top: var(--space-sm);
+            right: var(--space-sm);
+            width: 24px;
+            height: 24px;
+            background: var(--accent-emerald);
+            color: var(--bg-primary);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 0.75rem;
+        }
+
+        .upload-icon {
+            font-size: 2rem;
+            margin-bottom: var(--space-sm);
+        }
+
+        .upload-label {
+            font-weight: 600;
+            font-size: 0.9rem;
+            color: var(--text-primary);
+        }
+
+        .upload-hint {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            margin-top: var(--space-xs);
+        }
+
+        .upload-card input[type="file"] {
+            position: absolute;
+            inset: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        /* ── KPI row ───────────────────────────────────────────────── */
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: var(--space-md);
+            margin-bottom: var(--space-2xl);
+        }
+
+        .kpi-card {
+            background: var(--bg-card);
+            backdrop-filter: blur(var(--glass-blur));
+            border: var(--glass-border);
+            border-radius: var(--radius-lg);
+            padding: var(--space-lg);
+            text-align: center;
+            box-shadow: var(--shadow-card);
+            transition: transform var(--transition-normal), box-shadow var(--transition-normal);
+        }
+
+        .kpi-card:hover {
+            transform: translateY(-3px);
+            box-shadow: var(--shadow-glow);
+        }
+
+        .kpi-value {
+            font-size: 2.2rem;
+            font-weight: 800;
+            font-family: var(--font-mono);
+            line-height: 1.1;
+            margin-bottom: var(--space-xs);
+        }
+
+        .kpi-label {
+            font-size: 0.78rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--text-muted);
+        }
+
+        /* ── Charts grid ───────────────────────────────────────────── */
+        .charts-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+            gap: var(--space-lg);
+            margin-bottom: var(--space-2xl);
+        }
+
+        .chart-card {
+            background: var(--bg-card);
+            backdrop-filter: blur(var(--glass-blur));
+            border: var(--glass-border);
+            border-radius: var(--radius-lg);
+            padding: var(--space-lg);
+            box-shadow: var(--shadow-card);
+            transition: box-shadow var(--transition-normal);
+        }
+
+        .chart-card:hover {
+            box-shadow: var(--shadow-glow);
+        }
+
+        .chart-card h2 {
+            font-size: 1rem;
+            font-weight: 700;
+            margin-bottom: var(--space-md);
+            display: flex;
+            align-items: center;
+            gap: var(--space-sm);
+        }
+
+        .chart-card h2 .icon {
+            font-size: 1.2rem;
+        }
+
+        /* ── Tables ────────────────────────────────────────────────── */
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85rem;
+        }
+
+        .data-table thead th {
+            text-align: left;
+            padding: var(--space-sm) var(--space-md);
+            font-weight: 600;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+            border-bottom: 1px solid var(--border-subtle);
+            position: sticky;
+            top: 0;
+            background: var(--bg-secondary);
+        }
+
+        .data-table tbody tr {
+            transition: background var(--transition-fast);
+        }
+
+        .data-table tbody tr:hover {
+            background: rgba(99, 102, 241, 0.06);
+        }
+
+        .data-table tbody td {
+            padding: var(--space-sm) var(--space-md);
+            border-bottom: 1px solid rgba(99,102,241,0.05);
+            font-family: var(--font-mono);
+            font-size: 0.82rem;
+        }
+
+        .data-table .rank {
+            color: var(--text-muted);
+            font-weight: 500;
+            width: 40px;
+        }
+
+        .data-table .count-cell {
+            font-weight: 700;
+        }
+
+        /* Bar inside table cells */
+        .bar-cell {
+            position: relative;
+        }
+
+        .bar-bg {
+            position: absolute;
+            left: 0; top: 4px; bottom: 4px;
+            border-radius: 4px;
+            opacity: 0.15;
+            transition: width var(--transition-slow);
+        }
+
+        .bar-text {
+            position: relative;
+            z-index: 1;
+        }
+
+        /* ── Canvas charts ─────────────────────────────────────────── */
+        .chart-container {
+            position: relative;
+            width: 100%;
+            min-height: 300px;
+        }
+
+        .chart-container canvas {
+            width: 100% !important;
+            height: 300px !important;
+        }
+
+        /* ── Empty state ───────────────────────────────────────────── */
+        .empty-state {
+            text-align: center;
+            padding: var(--space-2xl);
+            color: var(--text-muted);
+        }
+
+        .empty-state .empty-icon {
+            font-size: 3rem;
+            margin-bottom: var(--space-md);
+            opacity: 0.5;
+        }
+
+        .empty-state p {
+            font-size: 0.9rem;
+        }
+
+        /* ── Scroll wrapper for tables ─────────────────────────────── */
+        .table-scroll {
+            max-height: 450px;
+            overflow-y: auto;
+            border-radius: var(--radius-sm);
+        }
+
+        .table-scroll::-webkit-scrollbar { width: 6px; }
+        .table-scroll::-webkit-scrollbar-track { background: transparent; }
+        .table-scroll::-webkit-scrollbar-thumb {
+            background: var(--border-subtle);
+            border-radius: 3px;
+        }
+        .table-scroll::-webkit-scrollbar-thumb:hover {
+            background: var(--border-glow);
+        }
+
+        /* ── Footer ────────────────────────────────────────────────── */
+        .footer {
+            text-align: center;
+            padding: var(--space-xl) 0;
+            color: var(--text-muted);
+            font-size: 0.78rem;
+            border-top: 1px solid var(--border-subtle);
+            margin-top: var(--space-2xl);
+        }
+
+        /* ── Animations ────────────────────────────────────────────── */
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.6; }
+        }
+
+        .animate-in {
+            animation: fadeInUp 0.5s ease-out both;
+        }
+
+        .animate-delay-1 { animation-delay: 0.1s; }
+        .animate-delay-2 { animation-delay: 0.2s; }
+        .animate-delay-3 { animation-delay: 0.3s; }
+
+        /* ── Responsive ────────────────────────────────────────────── */
+        @media (max-width: 768px) {
+            .dashboard { padding: var(--space-md); }
+            .header h1 { font-size: 1.5rem; }
+            .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+            .charts-grid { grid-template-columns: 1fr; }
+            .kpi-value { font-size: 1.6rem; }
+        }
+    </style>
+</head>
+<body>
+    <div class="dashboard">
+        <!-- ── Header ──────────────────────────────────────────────── -->
+        <header class="header animate-in">
+            <div class="header-icon">🍯</div>
+            <h1>Cowrie Honeypot — Threat Dashboard</h1>
+            <p>Load CSV exports from <code>analyze_cowrie.py</code> to visualize your honeypot data</p>
+        </header>
+
+        <!-- ── CSV Upload Zone ─────────────────────────────────────── -->
+        <section class="upload-zone animate-in animate-delay-1">
+            <div class="upload-card" id="upload-ips">
+                <div class="upload-icon">🌐</div>
+                <div class="upload-label">top_ips.csv</div>
+                <div class="upload-hint">Source IPs &amp; geolocation</div>
+                <input type="file" accept=".csv" data-target="ips" aria-label="Upload top IPs CSV">
+            </div>
+            <div class="upload-card" id="upload-creds">
+                <div class="upload-icon">🔑</div>
+                <div class="upload-label">top_credentials.csv</div>
+                <div class="upload-hint">Username / password pairs</div>
+                <input type="file" accept=".csv" data-target="credentials" aria-label="Upload top credentials CSV">
+            </div>
+            <div class="upload-card" id="upload-cmds">
+                <div class="upload-icon">⌨️</div>
+                <div class="upload-label">top_commands.csv</div>
+                <div class="upload-hint">Post-login shell commands</div>
+                <input type="file" accept=".csv" data-target="commands" aria-label="Upload top commands CSV">
+            </div>
+        </section>
+
+        <!-- ── KPI Cards ───────────────────────────────────────────── -->
+        <section class="kpi-grid animate-in animate-delay-2" id="kpi-section" style="display:none;">
+            <div class="kpi-card">
+                <div class="kpi-value" id="kpi-total-ips" style="color: var(--accent-cyan);">—</div>
+                <div class="kpi-label">Unique IPs</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-value" id="kpi-total-connections" style="color: var(--accent-indigo);">—</div>
+                <div class="kpi-label">Total Connections</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-value" id="kpi-total-creds" style="color: var(--accent-amber);">—</div>
+                <div class="kpi-label">Credential Pairs</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-value" id="kpi-total-attempts" style="color: var(--accent-rose);">—</div>
+                <div class="kpi-label">Login Attempts</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-value" id="kpi-total-commands" style="color: var(--accent-emerald);">—</div>
+                <div class="kpi-label">Unique Commands</div>
+            </div>
+        </section>
+
+        <!-- ── Chart Panels ────────────────────────────────────────── -->
+        <section class="charts-grid" id="charts-section" style="display:none;">
+            <!-- Top IPs bar chart -->
+            <div class="chart-card animate-in">
+                <h2><span class="icon">📊</span> Top Source IPs by Connections</h2>
+                <div class="chart-container">
+                    <canvas id="chart-ips"></canvas>
+                </div>
+            </div>
+
+            <!-- Country distribution -->
+            <div class="chart-card animate-in animate-delay-1">
+                <h2><span class="icon">🗺️</span> Attacks by Country</h2>
+                <div class="chart-container">
+                    <canvas id="chart-countries"></canvas>
+                </div>
+            </div>
+
+            <!-- Credentials bar chart -->
+            <div class="chart-card animate-in animate-delay-2">
+                <h2><span class="icon">🔑</span> Most Attempted Credentials</h2>
+                <div class="chart-container">
+                    <canvas id="chart-creds"></canvas>
+                </div>
+            </div>
+
+            <!-- Commands bar chart -->
+            <div class="chart-card animate-in animate-delay-3">
+                <h2><span class="icon">⌨️</span> Most Executed Commands</h2>
+                <div class="chart-container">
+                    <canvas id="chart-cmds"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- ── Data Tables ─────────────────────────────────────────── -->
+        <section class="charts-grid" id="tables-section" style="display:none;">
+            <div class="chart-card animate-in">
+                <h2><span class="icon">🌐</span> Source IP Details</h2>
+                <div class="table-scroll" id="table-ips-container"></div>
+            </div>
+
+            <div class="chart-card animate-in animate-delay-1">
+                <h2><span class="icon">🔑</span> Credential Pairs</h2>
+                <div class="table-scroll" id="table-creds-container"></div>
+            </div>
+
+            <div class="chart-card animate-in animate-delay-2" style="grid-column: 1 / -1;">
+                <h2><span class="icon">⌨️</span> Command Log</h2>
+                <div class="table-scroll" id="table-cmds-container"></div>
+            </div>
+        </section>
+
+        <!-- ── Empty state ─────────────────────────────────────────── -->
+        <div class="empty-state animate-in animate-delay-2" id="empty-state">
+            <div class="empty-icon">📂</div>
+            <p>Upload one or more CSV files above to visualize your honeypot data.</p>
+            <p style="margin-top: var(--space-sm); font-size: 0.8rem;">
+                Generate CSVs with: <code style="background: var(--bg-secondary); padding: 2px 8px; border-radius: 4px; font-family: var(--font-mono);">python3 analyze_cowrie.py --output-dir ./output</code>
+            </p>
+        </div>
+
+        <footer class="footer">
+            Cowrie Honeypot Threat Analysis Pipeline · For educational & defensive security purposes only
+        </footer>
+    </div>
+
+    <!-- Chart.js from CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+
+    <script>
+    /* ═══════════════════════════════════════════════════════════════════
+       Dashboard Logic
+       ═══════════════════════════════════════════════════════════════════ */
+    (() => {
+        'use strict';
+
+        // ── State ─────────────────────────────────────────────────────
+        const state = {
+            ips: null,
+            credentials: null,
+            commands: null,
+        };
+        const charts = {};
+
+        // ── Chart.js defaults ─────────────────────────────────────────
+        Chart.defaults.color = '#94a3b8';
+        Chart.defaults.borderColor = 'rgba(99,102,241,0.1)';
+        Chart.defaults.font.family = "'Inter', sans-serif";
+
+        // ── Colour palettes ───────────────────────────────────────────
+        const PALETTE = [
+            '#818cf8', '#a78bfa', '#22d3ee', '#34d399', '#fbbf24',
+            '#fb7185', '#f472b6', '#60a5fa', '#4ade80', '#facc15',
+            '#c084fc', '#38bdf8', '#a3e635', '#fb923c', '#e879f9',
+            '#2dd4bf', '#f97316', '#ec4899', '#14b8a6', '#8b5cf6',
+        ];
+
+        const PALETTE_ALPHA = PALETTE.map(c => c + '33');
+
+        // ── CSV parser ────────────────────────────────────────────────
+        function parseCSV(text) {
+            const lines = text.trim().split('\n');
+            if (lines.length < 2) return [];
+            const headers = parseCSVLine(lines[0]);
+            return lines.slice(1).map(line => {
+                const values = parseCSVLine(line);
+                const row = {};
+                headers.forEach((h, i) => { row[h.trim()] = (values[i] || '').trim(); });
+                return row;
+            });
+        }
+
+        function parseCSVLine(line) {
+            const result = [];
+            let current = '';
+            let inQuotes = false;
+            for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (inQuotes) {
+                    if (ch === '"' && line[i + 1] === '"') {
+                        current += '"';
+                        i++;
+                    } else if (ch === '"') {
+                        inQuotes = false;
+                    } else {
+                        current += ch;
+                    }
+                } else {
+                    if (ch === '"') {
+                        inQuotes = true;
+                    } else if (ch === ',') {
+                        result.push(current);
+                        current = '';
+                    } else {
+                        current += ch;
+                    }
+                }
+            }
+            result.push(current);
+            return result;
+        }
+
+        // ── File handlers ─────────────────────────────────────────────
+        document.querySelectorAll('.upload-card input[type="file"]').forEach(input => {
+            input.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+
+                const target = e.target.dataset.target;
+                const card = e.target.closest('.upload-card');
+
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    const data = parseCSV(ev.target.result);
+                    state[target] = data;
+                    card.classList.add('loaded');
+                    card.querySelector('.upload-hint').textContent = `${data.length} rows loaded`;
+                    render();
+                };
+                reader.readAsText(file);
+            });
+        });
+
+        // ── Render everything ─────────────────────────────────────────
+        function render() {
+            const hasData = state.ips || state.credentials || state.commands;
+            document.getElementById('empty-state').style.display = hasData ? 'none' : 'block';
+            document.getElementById('kpi-section').style.display = hasData ? 'grid' : 'none';
+            document.getElementById('charts-section').style.display = hasData ? 'grid' : 'none';
+            document.getElementById('tables-section').style.display = hasData ? 'grid' : 'none';
+
+            renderKPIs();
+            renderIPChart();
+            renderCountryChart();
+            renderCredChart();
+            renderCmdChart();
+            renderTables();
+        }
+
+        // ── KPIs ──────────────────────────────────────────────────────
+        function renderKPIs() {
+            const ips = state.ips || [];
+            const creds = state.credentials || [];
+            const cmds = state.commands || [];
+
+            const totalConnections = ips.reduce((s, r) => s + (parseInt(r.connections) || 0), 0);
+            const totalAttempts = creds.reduce((s, r) => s + (parseInt(r.attempts) || 0), 0);
+
+            animateCounter('kpi-total-ips', ips.length);
+            animateCounter('kpi-total-connections', totalConnections);
+            animateCounter('kpi-total-creds', creds.length);
+            animateCounter('kpi-total-attempts', totalAttempts);
+            animateCounter('kpi-total-commands', cmds.length);
+        }
+
+        function animateCounter(id, target) {
+            const el = document.getElementById(id);
+            const duration = 800;
+            const start = performance.now();
+            const from = parseInt(el.textContent) || 0;
+
+            function tick(now) {
+                const elapsed = now - start;
+                const progress = Math.min(elapsed / duration, 1);
+                const eased = 1 - Math.pow(1 - progress, 3); // easeOutCubic
+                el.textContent = Math.round(from + (target - from) * eased).toLocaleString();
+                if (progress < 1) requestAnimationFrame(tick);
+            }
+            requestAnimationFrame(tick);
+        }
+
+        // ── IP bar chart ──────────────────────────────────────────────
+        function renderIPChart() {
+            if (!state.ips) return;
+            const data = state.ips.slice(0, 15);
+            renderBarChart('chart-ips', {
+                labels: data.map(r => r.src_ip),
+                data: data.map(r => parseInt(r.connections) || 0),
+                label: 'Connections',
+                color: PALETTE[0],
+            });
+        }
+
+        // ── Country doughnut ──────────────────────────────────────────
+        function renderCountryChart() {
+            if (!state.ips) return;
+            // Aggregate connections by country
+            const byCountry = {};
+            state.ips.forEach(r => {
+                const country = r.country || 'Unknown';
+                byCountry[country] = (byCountry[country] || 0) + (parseInt(r.connections) || 0);
+            });
+            const sorted = Object.entries(byCountry).sort((a, b) => b[1] - a[1]).slice(0, 10);
+
+            if (charts['chart-countries']) charts['chart-countries'].destroy();
+            const ctx = document.getElementById('chart-countries').getContext('2d');
+            charts['chart-countries'] = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: sorted.map(e => e[0]),
+                    datasets: [{
+                        data: sorted.map(e => e[1]),
+                        backgroundColor: PALETTE.slice(0, sorted.length),
+                        borderColor: 'rgba(10,14,26,0.8)',
+                        borderWidth: 2,
+                        hoverOffset: 8,
+                    }],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '55%',
+                    plugins: {
+                        legend: {
+                            position: 'right',
+                            labels: { padding: 12, usePointStyle: true, pointStyleWidth: 10 },
+                        },
+                    },
+                },
+            });
+        }
+
+        // ── Credentials bar chart ─────────────────────────────────────
+        function renderCredChart() {
+            if (!state.credentials) return;
+            const data = state.credentials.slice(0, 15);
+            renderBarChart('chart-creds', {
+                labels: data.map(r => `${r.username} / ${r.password}`),
+                data: data.map(r => parseInt(r.attempts) || 0),
+                label: 'Attempts',
+                color: PALETTE[4],
+            });
+        }
+
+        // ── Commands bar chart ────────────────────────────────────────
+        function renderCmdChart() {
+            if (!state.commands) return;
+            const data = state.commands.slice(0, 15);
+            renderBarChart('chart-cmds', {
+                labels: data.map(r => r.input || r.command || '(empty)'),
+                data: data.map(r => parseInt(r.executions) || 0),
+                label: 'Executions',
+                color: PALETTE[3],
+            });
+        }
+
+        // ── Generic horizontal bar ────────────────────────────────────
+        function renderBarChart(canvasId, { labels, data, label, color }) {
+            if (charts[canvasId]) charts[canvasId].destroy();
+            const ctx = document.getElementById(canvasId).getContext('2d');
+            charts[canvasId] = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels,
+                    datasets: [{
+                        label,
+                        data,
+                        backgroundColor: color + '55',
+                        borderColor: color,
+                        borderWidth: 1,
+                        borderRadius: 4,
+                        hoverBackgroundColor: color + '88',
+                    }],
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                    },
+                    scales: {
+                        x: {
+                            grid: { color: 'rgba(99,102,241,0.06)' },
+                            ticks: { font: { family: "'JetBrains Mono', monospace", size: 11 } },
+                        },
+                        y: {
+                            grid: { display: false },
+                            ticks: {
+                                font: { family: "'JetBrains Mono', monospace", size: 11 },
+                                callback: function(value) {
+                                    const lbl = this.getLabelForValue(value);
+                                    return lbl.length > 30 ? lbl.substring(0, 27) + '…' : lbl;
+                                },
+                            },
+                        },
+                    },
+                },
+            });
+        }
+
+        // ── Data tables ───────────────────────────────────────────────
+        function renderTables() {
+            if (state.ips) {
+                renderTable('table-ips-container', state.ips,
+                    ['src_ip', 'connections', 'country', 'first_seen', 'last_seen'],
+                    ['Source IP', 'Connections', 'Country', 'First Seen', 'Last Seen'],
+                    'connections');
+            }
+            if (state.credentials) {
+                renderTable('table-creds-container', state.credentials,
+                    ['username', 'password', 'attempts'],
+                    ['Username', 'Password', 'Attempts'],
+                    'attempts');
+            }
+            if (state.commands) {
+                renderTable('table-cmds-container', state.commands,
+                    ['input', 'executions'],
+                    ['Command', 'Executions'],
+                    'executions');
+            }
+        }
+
+        function renderTable(containerId, data, keys, headers, countKey) {
+            const container = document.getElementById(containerId);
+            if (!data || data.length === 0) {
+                container.innerHTML = '<div class="empty-state"><p>No data</p></div>';
+                return;
+            }
+
+            const maxVal = Math.max(...data.map(r => parseInt(r[countKey]) || 0));
+            const barColors = { connections: PALETTE[0], attempts: PALETTE[4], executions: PALETTE[3] };
+            const barColor = barColors[countKey] || PALETTE[0];
+
+            let html = '<table class="data-table"><thead><tr>';
+            html += '<th class="rank">#</th>';
+            headers.forEach(h => { html += `<th>${h}</th>`; });
+            html += '</tr></thead><tbody>';
+
+            data.forEach((row, i) => {
+                html += '<tr>';
+                html += `<td class="rank">${i + 1}</td>`;
+                keys.forEach(k => {
+                    const val = row[k] || '';
+                    if (k === countKey) {
+                        const pct = maxVal > 0 ? ((parseInt(val) || 0) / maxVal * 100) : 0;
+                        html += `<td class="bar-cell count-cell">
+                            <div class="bar-bg" style="width:${pct}%; background:${barColor};"></div>
+                            <span class="bar-text">${parseInt(val).toLocaleString()}</span>
+                        </td>`;
+                    } else {
+                        html += `<td>${escapeHtml(val)}</td>`;
+                    }
+                });
+                html += '</tr>';
+            });
+
+            html += '</tbody></table>';
+            container.innerHTML = html;
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+    })();
+    </script>
+</body>
+</html>

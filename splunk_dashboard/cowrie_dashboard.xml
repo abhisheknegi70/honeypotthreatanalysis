@@ -1,0 +1,316 @@
+<dashboard version="1.1" theme="dark">
+  <!--
+  ═══════════════════════════════════════════════════════════════════════
+  Cowrie Honeypot — Live Monitoring Dashboard (Splunk Simple XML)
+  ═══════════════════════════════════════════════════════════════════════
+
+  HOW TO IMPORT
+    1. In Splunk Web → Search & Reporting → Dashboards → Create New
+    2. Click "Source" (top-left) to switch to XML view
+    3. Paste this entire file and Save
+
+  PREREQUISITES
+    • Index "honeypot" exists with sourcetype "cowrie"
+    • Cowrie events are flowing via the Universal Forwarder
+    • The iplocation command works (for the geo map panel)
+
+  TIME RANGE
+    Uses a global time picker — defaults to last 24 hours.
+  ═══════════════════════════════════════════════════════════════════════
+  -->
+
+  <label>🍯 Cowrie Honeypot — Live Monitor</label>
+  <description>Real-time visibility into SSH/Telnet honeypot activity</description>
+
+  <!-- ── Global time picker ─────────────────────────────────────────── -->
+  <fieldset submitButton="false">
+    <input type="time" token="time_range" searchWhenChanged="true">
+      <label>Time Range</label>
+      <default>
+        <earliest>-24h@h</earliest>
+        <latest>now</latest>
+      </default>
+    </input>
+  </fieldset>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       ROW 1 — Key Metrics (single-value panels)
+       ══════════════════════════════════════════════════════════════════ -->
+  <row>
+    <panel>
+      <title>Total Events</title>
+      <single>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie
+            | stats count as total
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="colorBy">value</option>
+        <option name="rangeColors">["0x53a051","0xf8be34","0xdc4e41"]</option>
+        <option name="rangeValues">[1000,10000]</option>
+        <option name="useColors">1</option>
+      </single>
+    </panel>
+
+    <panel>
+      <title>Unique Source IPs</title>
+      <single>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie eventid="cowrie.session.connect"
+            | stats dc(src_ip) as unique_ips
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="colorBy">value</option>
+        <option name="rangeColors">["0x53a051","0xf8be34","0xdc4e41"]</option>
+        <option name="rangeValues">[50,500]</option>
+        <option name="useColors">1</option>
+      </single>
+    </panel>
+
+    <panel>
+      <title>Failed Logins</title>
+      <single>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie eventid="cowrie.login.failed"
+            | stats count as failed
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="colorBy">value</option>
+        <option name="rangeColors">["0x53a051","0xf8be34","0xdc4e41"]</option>
+        <option name="rangeValues">[100,5000]</option>
+        <option name="useColors">1</option>
+      </single>
+    </panel>
+
+    <panel>
+      <title>Successful Logins</title>
+      <single>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie eventid="cowrie.login.success"
+            | stats count as success
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="colorBy">value</option>
+        <option name="rangeColors">["0x53a051","0xf8be34","0xdc4e41"]</option>
+        <option name="rangeValues">[10,100]</option>
+        <option name="useColors">1</option>
+      </single>
+    </panel>
+
+    <panel>
+      <title>Commands Executed</title>
+      <single>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie eventid="cowrie.command.input"
+            | stats count as commands
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="colorBy">value</option>
+        <option name="rangeColors">["0x53a051","0xf8be34","0xdc4e41"]</option>
+        <option name="rangeValues">[50,500]</option>
+        <option name="useColors">1</option>
+      </single>
+    </panel>
+  </row>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       ROW 2 — Attack Timeline + Event Distribution
+       ══════════════════════════════════════════════════════════════════ -->
+  <row>
+    <panel>
+      <title>Attack Volume Over Time</title>
+      <chart>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie
+            | timechart span=1h
+                count(eval(eventid="cowrie.session.connect")) as "Connections",
+                count(eval(eventid="cowrie.login.failed"))    as "Failed Logins",
+                count(eval(eventid="cowrie.login.success"))   as "Successful Logins",
+                count(eval(eventid="cowrie.command.input"))   as "Commands"
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="charting.chart">area</option>
+        <option name="charting.chart.stackMode">stacked</option>
+        <option name="charting.chart.showDataLabels">none</option>
+        <option name="charting.legend.placement">bottom</option>
+        <option name="charting.axisTitleX.text">Time</option>
+        <option name="charting.axisTitleY.text">Events</option>
+      </chart>
+    </panel>
+
+    <panel>
+      <title>Event Type Distribution</title>
+      <chart>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie
+            | stats count by eventid
+            | sort - count
+            | head 10
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="charting.chart">pie</option>
+        <option name="charting.chart.showPercent">1</option>
+      </chart>
+    </panel>
+  </row>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       ROW 3 — Geo Map + Top Source IPs
+       ══════════════════════════════════════════════════════════════════ -->
+  <row>
+    <panel>
+      <title>Attack Origins (GeoIP)</title>
+      <map>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie eventid="cowrie.session.connect"
+            | iplocation src_ip
+            | geostats latfield=lat longfield=lon count by Country
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="mapping.type">marker</option>
+        <option name="mapping.choroplethLayer.colorMode">auto</option>
+        <option name="mapping.map.center">(20,0)</option>
+        <option name="mapping.map.zoom">2</option>
+        <option name="height">400</option>
+      </map>
+    </panel>
+
+    <panel>
+      <title>Top 20 Source IPs</title>
+      <table>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie eventid="cowrie.session.connect"
+            | iplocation src_ip
+            | stats count as Connections,
+                    values(Country) as Country,
+                    earliest(_time) as "First Seen",
+                    latest(_time) as "Last Seen"
+              by src_ip
+            | sort - Connections
+            | head 20
+            | eval "First Seen"=strftime('First Seen', "%Y-%m-%d %H:%M"),
+                   "Last Seen"=strftime('Last Seen', "%Y-%m-%d %H:%M")
+            | rename src_ip as "Source IP"
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="count">20</option>
+        <option name="drilldown">row</option>
+      </table>
+    </panel>
+  </row>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       ROW 4 — Credentials + Commands
+       ══════════════════════════════════════════════════════════════════ -->
+  <row>
+    <panel>
+      <title>Top Username/Password Pairs</title>
+      <table>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie
+              (eventid="cowrie.login.failed" OR eventid="cowrie.login.success")
+            | stats count as Attempts by username, password
+            | sort - Attempts
+            | head 20
+            | rename username as Username, password as Password
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="count">20</option>
+      </table>
+    </panel>
+
+    <panel>
+      <title>Top Post-Login Commands</title>
+      <table>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie eventid="cowrie.command.input"
+            | stats count as Executions by input
+            | sort - Executions
+            | head 20
+            | rename input as Command
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="count">20</option>
+      </table>
+    </panel>
+  </row>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       ROW 5 — SSH Client Versions + Recent Sessions
+       ══════════════════════════════════════════════════════════════════ -->
+  <row>
+    <panel>
+      <title>SSH Client Versions</title>
+      <chart>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie eventid="cowrie.client.version"
+            | stats count by version
+            | sort - count
+            | head 15
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="charting.chart">bar</option>
+        <option name="charting.axisTitleX.text">Count</option>
+        <option name="charting.axisTitleY.text">Client Version</option>
+        <option name="charting.legend.placement">none</option>
+      </chart>
+    </panel>
+
+    <panel>
+      <title>Recent Sessions (last 50)</title>
+      <table>
+        <search>
+          <query>
+            index=honeypot sourcetype=cowrie eventid="cowrie.session.connect"
+            | sort - _time
+            | head 50
+            | table _time, session, src_ip, dst_port, protocol
+            | rename _time as Time, session as Session, src_ip as "Source IP",
+                     dst_port as Port, protocol as Protocol
+          </query>
+          <earliest>$time_range.earliest$</earliest>
+          <latest>$time_range.latest$</latest>
+        </search>
+        <option name="count">15</option>
+        <option name="drilldown">row</option>
+      </table>
+    </panel>
+  </row>
+
+</dashboard>
